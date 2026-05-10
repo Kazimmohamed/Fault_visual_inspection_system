@@ -116,7 +116,8 @@ This repo now includes a tiny Node backend in `cloud-backend/server.js` that sto
 
 The backend keeps:
 
-- uploaded images in the bucket
+- one processed defect image per event
+- one readable JSON log per event
 - a small JSON event manifest in the same bucket
 
 ### What it does
@@ -124,10 +125,10 @@ The backend keeps:
 - ESP32 still performs inspection locally
 - If result is `DEFECT DETECTED`, the ESP32:
   - creates a defect event on the backend
-  - uploads the test image
-  - uploads the defect-highlight image
+  - uploads the existing test image call for compatibility
+  - uploads the defect-highlight image, which the backend stores as `defect.jpg`
   - marks the event as complete
-- The backend stores both images in Supabase and serves a simple history page
+- The backend stores the event in a clean Supabase folder structure and serves a simple history page
 
 ### Step 1: Configure backend environment variables
 
@@ -140,6 +141,10 @@ PUBLIC_BASE_URL=http://localhost:8080
 SUPABASE_URL=https://YOUR_PROJECT.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVICE_ROLE_KEY
 SUPABASE_STORAGE_BUCKET=defect-images
+DEFAULT_DEVICE_ID=esp32-cam-01
+INSPECTION_THRESHOLD=1000
+INSPECTION_ROI_SIZE=80
+INSPECTION_ALGORITHM=Pixel difference v1
 ```
 
 Notes:
@@ -148,6 +153,7 @@ Notes:
 - `SUPABASE_SERVICE_ROLE_KEY` comes from your Supabase API keys
 - keep the service role key **only on the backend**, never in ESP32 firmware
 - the backend will create the storage bucket automatically if it does not exist
+- metadata variables are written into each event's `log.json`
 
 ### Step 2: Install and run the backend
 
@@ -188,8 +194,8 @@ If you later deploy the backend publicly, replace that URL with the public backe
 3. Capture reference
 4. Run a defective sample
 5. When a defect is detected, the ESP32 uploads:
-   - test image
-   - defect-highlight image
+   - the legacy test image request, accepted by the backend without storage
+   - defect-highlight image, stored as `defect.jpg`
 
 ### Step 5: View events from anywhere
 
@@ -199,15 +205,27 @@ Open the backend root URL in a browser:
 http://192.168.1.5:8080/
 ```
 
-That page reads the latest events from Supabase and displays both stored images.
+That page reads the latest events from Supabase and displays the stored defect image, timestamp, device ID, and diff count.
+
+### Supabase storage layout
+
+Events are stored in the existing `defect-images` bucket:
+
+```text
+esp32-cam-01/2026-05-09/defect-20260509-170215/
+  defect.jpg
+  log.json
+```
+
+`log.json` contains readable event metadata such as `device_id`, `timestamp`, `result`, `diff_count`, `threshold`, `roi_size`, `algorithm`, and `image_file`.
 
 ### Backend API
 
 | Endpoint | Method | Description |
 |---|---|---|
 | `/api/events/start` | POST | Create a new defect event in the cloud manifest |
-| `/api/events/:id/test.jpg` | POST | Upload failing sample image to Supabase Storage |
-| `/api/events/:id/diff.jpg` | POST | Upload defect-highlight image to Supabase Storage |
+| `/api/events/:id/test.jpg` | POST | Compatibility endpoint; accepted but not stored |
+| `/api/events/:id/diff.jpg` | POST | Upload defect-highlight image as `defect.jpg` in Supabase Storage |
 | `/api/events/:id/complete` | POST | Mark event complete in the cloud manifest |
 | `/api/events` | GET | List stored events from Supabase Storage manifest |
 | `/events/:id` | GET | View one event as JSON |

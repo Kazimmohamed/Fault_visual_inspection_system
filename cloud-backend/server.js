@@ -13,6 +13,12 @@ const SUPABASE_URL = process.env.SUPABASE_URL || '';
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const SUPABASE_STORAGE_BUCKET = process.env.SUPABASE_STORAGE_BUCKET || 'defect-images';
 const MANIFEST_PATH = 'index/events.json';
+const DEFECT_IMAGE_FILE = 'defect.jpg';
+const EVENT_LOG_FILE = 'log.json';
+const DEFAULT_DEVICE_ID = process.env.DEFAULT_DEVICE_ID || 'esp32-cam-01';
+const INSPECTION_THRESHOLD = Number(process.env.INSPECTION_THRESHOLD || 1000);
+const INSPECTION_ROI_SIZE = Number(process.env.INSPECTION_ROI_SIZE || 100);
+const INSPECTION_ALGORITHM = process.env.INSPECTION_ALGORITHM || 'Pixel difference v1';
 let manifestCache = [];
 
 if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
@@ -79,8 +85,64 @@ function readBody(req) {
   });
 }
 
-function buildStoragePath(eventId, fileName) {
-  return `${eventId}/${fileName}`;
+function padNumber(value, size = 2) {
+  return String(value).padStart(size, '0');
+}
+
+function getLocalTimestampParts(date = new Date()) {
+  const year = date.getFullYear();
+  const month = padNumber(date.getMonth() + 1);
+  const day = padNumber(date.getDate());
+  const hours = padNumber(date.getHours());
+  const minutes = padNumber(date.getMinutes());
+  const seconds = padNumber(date.getSeconds());
+
+  return {
+    dateFolder: `${year}-${month}-${day}`,
+    compactDate: `${year}${month}${day}`,
+    compactTime: `${hours}${minutes}${seconds}`,
+  };
+}
+
+function sanitizePathSegment(value, fallback) {
+  const cleaned = String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+  return cleaned || fallback;
+}
+
+function buildReadableEventId(date = new Date()) {
+  const { compactDate, compactTime } = getLocalTimestampParts(date);
+  const baseId = `defect-${compactDate}-${compactTime}`;
+  const duplicateCount = manifestCache.filter((event) =>
+    String(event.id || '').startsWith(baseId)
+  ).length;
+
+  return duplicateCount === 0 ? baseId : `${baseId}-${padNumber(duplicateCount + 1, 3)}`;
+}
+
+function buildEventStorageLayout(deviceId, eventId, date = new Date()) {
+  const safeDeviceId = sanitizePathSegment(deviceId, DEFAULT_DEVICE_ID);
+  const { dateFolder } = getLocalTimestampParts(date);
+  const eventFolder = `${safeDeviceId}/${dateFolder}/${eventId}`;
+
+  return {
+    deviceId: safeDeviceId,
+    dateFolder,
+    eventFolder,
+    defectImagePath: `${eventFolder}/${DEFECT_IMAGE_FILE}`,
+    logPath: `${eventFolder}/${EVENT_LOG_FILE}`,
+  };
+}
+
+function getEventStorageLayout(event) {
+  if (event.storage) return event.storage;
+
+  const createdAt = event.createdAt ? new Date(event.createdAt) : new Date();
+  return buildEventStorageLayout(event.deviceId, event.id, createdAt);
 }
 
 function getPublicStorageUrl(storagePath) {
@@ -139,6 +201,37 @@ async function writeManifest(events) {
   if (error) throw error;
 }
 
+async function uploadJson(storagePath, payload) {
+  const body = Buffer.from(JSON.stringify(payload, null, 2), 'utf8');
+  const { error } = await supabase.storage
+    .from(SUPABASE_STORAGE_BUCKET)
+    .upload(storagePath, body, {
+      contentType: 'application/json',
+      upsert: true,
+    });
+
+  if (error) throw error;
+}
+
+function buildEventLog(event) {
+  return {
+    device_id: event.deviceId,
+    timestamp: event.createdAt,
+    result: event.result,
+    diff_count: event.diff,
+    threshold: event.threshold,
+    roi_size: event.roiSize,
+    algorithm: event.algorithm,
+    image_file: DEFECT_IMAGE_FILE,
+  };
+}
+
+async function writeEventLog(event) {
+  const storage = getEventStorageLayout(event);
+  await uploadJson(storage.logPath, buildEventLog(event));
+  return getPublicStorageUrl(storage.logPath);
+}
+
 async function fetchEvents() {
   return [...manifestCache].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 }
@@ -157,52 +250,76 @@ async function updateManifest(eventId, updater) {
 }
 
 async function createEvent(payload) {
-  const eventId = `evt-${Date.now()}`;
+  const createdAt = new Date();
+  const deviceId = String(payload.deviceId || DEFAULT_DEVICE_ID).trim() || DEFAULT_DEVICE_ID;
+  const eventId = buildReadableEventId(createdAt);
+  const storage = buildEventStorageLayout(deviceId, eventId, createdAt);
 
   const event = {
     id: eventId,
-    deviceId: payload.deviceId || 'unknown-device',
+    deviceId,
     diff: Number(payload.diff || 0),
     result: payload.result || 'DEFECT DETECTED',
     status: 'pending',
-    createdAt: new Date().toISOString(),
+    createdAt: createdAt.toISOString(),
     completedAt: null,
-    testImageUrl: '',
-    diffImageUrl: '',
+    threshold: Number(payload.threshold || INSPECTION_THRESHOLD),
+    roiSize: Number(payload.roiSize || INSPECTION_ROI_SIZE),
+    algorithm: payload.algorithm || INSPECTION_ALGORITHM,
+    imageFile: DEFECT_IMAGE_FILE,
+    defectImageUrl: '',
+    logUrl: '',
+    storage,
   };
 
+  event.logUrl = await writeEventLog(event);
   manifestCache.unshift(event);
   await writeManifest(manifestCache);
-  console.log('[API] Created event', eventId, 'diff=', event.diff);
+  console.log('[API] Created event', eventId, 'device=', event.deviceId, 'diff=', event.diff);
   return event;
 }
 
 async function uploadImage(eventId, kind, buffer) {
-  const fileName = `${kind}.jpg`;
-  const storagePath = buildStoragePath(eventId, fileName);
-  console.log('[API] Uploading', kind, 'for', eventId, '-', buffer.length, 'bytes');
+  const event = await fetchEvent(eventId);
+  if (!event) {
+    throw new Error(`Event ${eventId} not found before image upload`);
+  }
+
+  if (kind === 'test') {
+    console.log('[API] Received compatibility test image for', eventId, '-', buffer.length, 'bytes');
+    return event;
+  }
+
+  const storage = getEventStorageLayout(event);
+  console.log('[API] Uploading defect image for', eventId, '-', buffer.length, 'bytes');
 
   const { error } = await supabase.storage
     .from(SUPABASE_STORAGE_BUCKET)
-    .upload(storagePath, buffer, {
+    .upload(storage.defectImagePath, buffer, {
       contentType: 'image/jpeg',
       upsert: true,
     });
 
   if (error) throw error;
 
-  const publicUrl = getPublicStorageUrl(storagePath);
-  const updated = await updateManifest(eventId, (event) => ({
-    ...event,
-    testImageUrl: kind === 'test' ? publicUrl : event.testImageUrl,
-    diffImageUrl: kind === 'diff' ? publicUrl : event.diffImageUrl,
+  const publicUrl = getPublicStorageUrl(storage.defectImagePath);
+  let updated = await updateManifest(eventId, (existingEvent) => ({
+    ...existingEvent,
+    imageFile: DEFECT_IMAGE_FILE,
+    defectImageUrl: publicUrl,
   }));
 
   if (!updated) {
     throw new Error(`Event ${eventId} not found after image upload`);
   }
 
-  console.log('[API] Uploaded', kind, 'for', eventId);
+  const logUrl = await writeEventLog(updated);
+  updated = await updateManifest(eventId, (existingEvent) => ({
+    ...existingEvent,
+    logUrl,
+  }));
+
+  console.log('[API] Uploaded defect image for', eventId);
   return updated;
 }
 
@@ -217,12 +334,12 @@ function escapeHtml(value) {
 
 function buildEventPage(events) {
   const cards = events.map((event) => {
-    const testImage = event.testImageUrl
-      ? `<img src="${escapeHtml(event.testImageUrl)}" alt="Test image">`
-      : '<div class="placeholder">Pending test image</div>';
-    const diffImage = event.diffImageUrl
-      ? `<img src="${escapeHtml(event.diffImageUrl)}" alt="Defect highlight image">`
+    const defectImageUrl = event.defectImageUrl || event.diffImageUrl || '';
+    const defectImage = defectImageUrl
+      ? `<img src="${escapeHtml(defectImageUrl)}" alt="Defect highlight image">`
       : '<div class="placeholder">Pending defect image</div>';
+    const deviceId = event.deviceId || 'unknown-device';
+    const diffCount = Number(event.diff || 0);
 
     const eventLink = `${PUBLIC_BASE_URL}/events/${encodeURIComponent(event.id)}`;
 
@@ -230,24 +347,21 @@ function buildEventPage(events) {
       <article class="card">
         <div class="card-head">
           <div>
-            <div class="eyebrow">${escapeHtml(event.deviceId)}</div>
-            <h2>Defect Event ${escapeHtml(event.id)}</h2>
+            <div class="eyebrow">${escapeHtml(deviceId)}</div>
+            <h2>${escapeHtml(event.id)}</h2>
           </div>
           <span class="badge ${event.status === 'complete' ? 'ok' : 'pending'}">${escapeHtml(event.status)}</span>
         </div>
         <div class="meta">
-          <span>Detected: ${new Date(event.createdAt).toLocaleString()}</span>
-          <span>Diff Count: ${escapeHtml(event.diff)}</span>
+          <span>Timestamp: ${new Date(event.createdAt).toLocaleString()}</span>
+          <span>Device ID: ${escapeHtml(deviceId)}</span>
+          <span>Diff Count: ${escapeHtml(diffCount)}</span>
           <span>Verdict: ${escapeHtml(event.result)}</span>
         </div>
-        <div class="images">
-          <div class="img-card">
-            <div class="img-title">Test Image</div>
-            ${testImage}
-          </div>
+        <div class="images single">
           <div class="img-card">
             <div class="img-title">Defect Highlight</div>
-            ${diffImage}
+            ${defectImage}
           </div>
         </div>
         <a class="event-link" href="${eventLink}">Open event JSON</a>
@@ -354,6 +468,9 @@ function buildEventPage(events) {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
       gap: 14px;
+    }
+    .images.single {
+      grid-template-columns: minmax(260px, 520px);
     }
     .img-card {
       border: 1px solid var(--line);
@@ -474,7 +591,7 @@ async function routeRequest(req, res) {
   const completeMatch = pathname.match(/^\/api\/events\/([^/]+)\/complete$/);
   if (req.method === 'POST' && completeMatch) {
     const eventId = completeMatch[1];
-    const updated = await updateManifest(eventId, (event) => ({
+    let updated = await updateManifest(eventId, (event) => ({
       ...event,
       status: 'complete',
       completedAt: new Date().toISOString(),
@@ -484,6 +601,12 @@ async function routeRequest(req, res) {
       notFound(res);
       return;
     }
+
+    const logUrl = await writeEventLog(updated);
+    updated = await updateManifest(eventId, (event) => ({
+      ...event,
+      logUrl,
+    }));
 
     console.log('[API] Completed event', eventId);
     sendJson(res, 200, updated);

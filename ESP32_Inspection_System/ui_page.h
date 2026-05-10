@@ -382,7 +382,7 @@ const char UI_PAGE[] PROGMEM = R"rawhtml(
 
     <div class="meta-item">
       <span class="meta-key">Threshold</span>
-      <span class="meta-val" id="threshold-val">1200</span>
+      <span class="meta-val" id="threshold-val">1000</span>
     </div>
 
     <div class="divider"></div>
@@ -465,7 +465,7 @@ const char UI_PAGE[] PROGMEM = R"rawhtml(
       <div class="card-body" style="padding:10px 14px">
         <div class="param-row">
           <span class="param-key">ROI size</span>
-          <span class="param-val">120 × 120 px</span>
+          <span class="param-val">100 × 100 px</span>
         </div>
         <div class="param-row">
           <span class="param-key">Pixel threshold</span>
@@ -473,7 +473,7 @@ const char UI_PAGE[] PROGMEM = R"rawhtml(
         </div>
         <div class="param-row">
           <span class="param-key">Change threshold</span>
-          <span class="param-val">1200 px</span>
+          <span class="param-val">1000 px</span>
         </div>
         <div class="param-row">
           <span class="param-key">Ref frames avg</span>
@@ -485,7 +485,7 @@ const char UI_PAGE[] PROGMEM = R"rawhtml(
         </div>
         <div class="param-row">
           <span class="param-key">Algorithm</span>
-          <span class="param-val">Pixel diff v1</span>
+          <span class="param-val">Adaptive Pixel Differencing</span>
         </div>
       </div>
     </div>
@@ -512,15 +512,16 @@ const char UI_PAGE[] PROGMEM = R"rawhtml(
 
 <script>
 // ---- Constants ----
-const MAX_DIFF   = 14400;   // ROI_SIZE * ROI_SIZE (worst case all pixels differ)
-const THRESHOLD  = 1200;
+const MAX_DIFF   = 10000;   // ROI_SIZE * ROI_SIZE (worst case all pixels differ)
+const THRESHOLD  = 1000;
 const POLL_MS    = 1800;    // status poll interval (ms)
-const IMG_MS     = 2000;    // image refresh interval (ms)
+const IMG_MS     = 3500;    // image refresh interval (ms)
 
 // ---- State ----
 let refLoaded  = false;
 let testLoaded = false;
 let diffLoaded = false;
+let latestStatus = { ref_ready: false, result: '', threshold: THRESHOLD };
 
 // ---- Logging ----
 function addLog(msg) {
@@ -539,10 +540,15 @@ function pollStatus() {
   fetch('/status')
     .then(r => r.json())
     .then(d => {
+      latestStatus = d;
       const el      = document.getElementById('verdict');
       const raw     = d.result || '';
       const diff    = parseInt(d.diff) || 0;
-      const pct     = Math.min(100, Math.round(diff / MAX_DIFF * 100));
+      const threshold = parseInt(d.threshold) || 1000;
+      const pct = Math.min(
+        100,
+        Math.round(diff / threshold * 100)
+      );
       const barFill = document.getElementById('diff-bar');
       const barPct  = document.getElementById('diff-pct');
       const btns = ['btn-ref', 'btn-test'];
@@ -555,6 +561,8 @@ function pollStatus() {
 
       // Verdict display
       document.getElementById('diff-count').textContent = diff;
+      document.getElementById('threshold-val').textContent =
+        d.threshold || '1000';
       document.getElementById('log-inline').textContent = d.log || '';
       document.getElementById('cloud-status-text').textContent = d.upload || 'Cloud upload idle';
       barFill.style.width = pct + '%';
@@ -577,7 +585,7 @@ function pollStatus() {
       } else if (raw.includes('OK')) {
         el.textContent = 'OK — PASS';
         el.className   = 'verdict ok';
-        barFill.style.background = diff > THRESHOLD * 0.6 ? 'var(--warn)' : 'var(--pass)';
+        barFill.style.background = diff > threshold * 0.6 ? 'var(--warn)' : 'var(--pass)';
       } else if (raw.includes('Reference')) {
         el.textContent = 'REFERENCE SET';
         el.className   = 'verdict idle';
@@ -598,16 +606,23 @@ function pollStatus() {
 function refreshImages() {
   const ts = Date.now();
 
-  const refImg = new Image();
-  refImg.onload = () => {
-    if (!refLoaded) { addLog('Reference image loaded'); refLoaded = true; }
-    const wrap = document.getElementById('ref-wrap');
-    wrap.innerHTML = '';
-    wrap.appendChild(refImg);
-  };
-  refImg.src = '/ref.jpg?t=' + ts;
+  if (latestStatus.ref_ready) {
+    const refImg = new Image();
+    refImg.onload = () => {
+      if (!refLoaded) { addLog('Reference image loaded'); refLoaded = true; }
+      const wrap = document.getElementById('ref-wrap');
+      wrap.innerHTML = '';
+      wrap.appendChild(refImg);
+    };
+    refImg.src = '/ref.jpg?t=' + ts;
+  }
 
-  if (testLoaded || document.getElementById('verdict').textContent.includes('DEFECT') || document.getElementById('verdict').textContent.includes('PASS')) {
+  const resultText = latestStatus.result || '';
+  const shouldRefreshTestImages =
+    latestStatus.ref_ready &&
+    (testLoaded || diffLoaded || resultText.includes('DEFECT') || resultText.includes('OK'));
+
+  if (shouldRefreshTestImages) {
     const testImg = new Image();
     testImg.onload = () => {
       if (!testLoaded) { addLog('Test image loaded'); testLoaded = true; }

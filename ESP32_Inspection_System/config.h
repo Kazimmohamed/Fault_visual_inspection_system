@@ -7,8 +7,8 @@
 #pragma once
 
 // ----- WiFi -----
-#define WIFI_SSID     "Sidco anwar_5GHz"
-#define WIFI_PASSWORD "kazim@331973"
+#define WIFI_SSID     "Airtel_Kazim"
+#define WIFI_PASSWORD "Kazim@331973"
 
 // ----- Camera resolution -----
 // FRAMESIZE_QQVGA = 160x120 (fast, low memory)
@@ -19,11 +19,11 @@
 
 // ----- ROI (Region of Interest) -----
 // Centered square crop from the captured frame
-#define ROI_SIZE 80                      // pixels — width and height of square ROI
+#define ROI_SIZE 100                      // pixels — width and height of square ROI
 
 // ----- Algorithm thresholds (tune these for your metal plates) -----
 #define PIXEL_DIFF_THRESHOLD    60        // per-pixel abs diff to count as "changed"
-#define CHANGE_COUNT_THRESHOLD  1200      // total changed pixels before flagging defect
+#define CHANGE_COUNT_THRESHOLD  1000      // total changed pixels before flagging defect
 #define REF_FRAMES              5         // frames averaged together for the reference
 
 // ----- Web server -----
@@ -33,5 +33,5 @@
 // Example: "http://192.168.1.50:8080" for local testing,
 // or your public cloud URL later.
 #define DEVICE_ID         "esp32-cam-01"
-#define CLOUD_UPLOAD_URL  "http://192.168.1.5:8080"
+#define CLOUD_UPLOAD_URL  "http://192.168.1.10:8080"
 #define ENABLE_CLOUD_UPLOAD true
