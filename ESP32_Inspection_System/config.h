@@ -25,6 +25,7 @@
 #define PIXEL_DIFF_THRESHOLD    60        // per-pixel abs diff to count as "changed"
 #define CHANGE_COUNT_THRESHOLD  1000      // total changed pixels before flagging defect
 #define REF_FRAMES              5         // frames averaged together for the reference
+#define TEST_FRAMES             3         // frames averaged together for each test
 
 // ----- Web server -----
 #define SERVER_PORT 80

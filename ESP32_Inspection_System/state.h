@@ -10,6 +10,7 @@
 struct SystemState {
   // ROI buffers
   uint8_t *reference_roi = nullptr;
+  uint8_t *test_roi      = nullptr;
   uint8_t *temp_roi      = nullptr;
 
   // Flags

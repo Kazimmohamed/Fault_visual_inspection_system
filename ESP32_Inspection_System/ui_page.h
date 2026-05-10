@@ -480,6 +480,10 @@ const char UI_PAGE[] PROGMEM = R"rawhtml(
           <span class="param-val">5</span>
         </div>
         <div class="param-row">
+          <span class="param-key">Test frames avg</span>
+          <span class="param-val">3</span>
+        </div>
+        <div class="param-row">
           <span class="param-key">Frame size</span>
           <span class="param-val">QQVGA 160×120</span>
         </div>
@@ -537,7 +541,7 @@ function addLog(msg) {
 
 // ---- Status polling ----
 function pollStatus() {
-  fetch('/status')
+  return fetch('/status')
     .then(r => r.json())
     .then(d => {
       latestStatus = d;
@@ -606,7 +610,7 @@ function pollStatus() {
 function refreshImages() {
   const ts = Date.now();
 
-  if (latestStatus.ref_ready) {
+  if (latestStatus.ref_ready && !refLoaded) {
     const refImg = new Image();
     refImg.onload = () => {
       if (!refLoaded) { addLog('Reference image loaded'); refLoaded = true; }
@@ -618,11 +622,13 @@ function refreshImages() {
   }
 
   const resultText = latestStatus.result || '';
-  const shouldRefreshTestImages =
+  const hasDefect = resultText.includes('DEFECT');
+  const hasOk = resultText.includes('OK');
+  const shouldRefreshTestImage =
     latestStatus.ref_ready &&
-    (testLoaded || diffLoaded || resultText.includes('DEFECT') || resultText.includes('OK'));
+    (testLoaded || hasDefect || hasOk);
 
-  if (shouldRefreshTestImages) {
+  if (shouldRefreshTestImage) {
     const testImg = new Image();
     testImg.onload = () => {
       if (!testLoaded) { addLog('Test image loaded'); testLoaded = true; }
@@ -631,7 +637,9 @@ function refreshImages() {
       wrap.appendChild(testImg);
     };
     testImg.src = '/test.jpg?t=' + ts;
+  }
 
+  if (latestStatus.ref_ready && hasDefect) {
     const diffImg = new Image();
     diffImg.onload = () => {
       if (!diffLoaded) { addLog('Defect highlight image loaded'); diffLoaded = true; }
@@ -640,6 +648,10 @@ function refreshImages() {
       wrap.appendChild(diffImg);
     };
     diffImg.src = '/diff.jpg?t=' + ts;
+  } else if (hasOk) {
+    const wrap = document.getElementById('diff-wrap');
+    wrap.innerHTML = '<div class="img-placeholder">No defect detected</div>';
+    diffLoaded = false;
   }
 }
 
@@ -649,8 +661,20 @@ function triggerAction(url, ...btnIds) {
     const b = document.getElementById(id);
     if (b) { b.disabled = true; b.style.opacity = '0.5'; }
   });
+
+  if (url === '/capture') {
+    refLoaded = false;
+    latestStatus.ref_ready = false;
+    const wrap = document.getElementById('ref-wrap');
+    wrap.innerHTML = '<div class="img-placeholder">Capturing reference...</div>';
+  } else if (url === '/test') {
+    testLoaded = false;
+    diffLoaded = false;
+  }
+
   fetch(url).then(() => {
     addLog(url === '/capture' ? 'Reference capture triggered' : 'Test run triggered');
+    pollStatus().then(refreshImages);
   }).catch(() => addLog('Request failed — check connection'));
   return false;
 }

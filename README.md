@@ -71,6 +71,7 @@ All in `config.h`:
 | `CHANGE_COUNT_THRESHOLD` | Overall sensitivity | Noise triggering fails | Holes not being caught |
 | `ROI_SIZE` | Area inspected | Need wider coverage | Too slow / noisy |
 | `REF_FRAMES` | Reference stability | Lighting is unstable | Takes too long |
+| `TEST_FRAMES` | Test stability | Test readings are noisy | Takes too long |
 
 ---
 

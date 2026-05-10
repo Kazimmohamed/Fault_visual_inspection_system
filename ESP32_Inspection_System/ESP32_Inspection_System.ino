@@ -19,9 +19,10 @@ void setup()
 
   // Allocate shared ROI buffers
   state.reference_roi = (uint8_t*)malloc(ROI_SIZE * ROI_SIZE);
+  state.test_roi      = (uint8_t*)malloc(ROI_SIZE * ROI_SIZE);
   state.temp_roi      = (uint8_t*)malloc(ROI_SIZE * ROI_SIZE);
 
-  if (!state.reference_roi || !state.temp_roi) {
+  if (!state.reference_roi || !state.test_roi || !state.temp_roi) {
     Serial.println("[ERROR] Memory allocation failed");
     while (1);
   }

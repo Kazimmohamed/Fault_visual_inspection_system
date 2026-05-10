@@ -30,4 +30,4 @@ int compareROI(uint8_t *ref, uint8_t *test);
 
 // ---- High-level actions (called by web server routes) ----
 void captureReference();   // averages REF_FRAMES into state.reference_roi
-void runTest();            // compares current frame to reference, updates state
+void runTest();            // averages test frames, compares to reference, updates state

@@ -381,7 +381,7 @@ void captureReference()
 }
 
 // ============================================================
-//  runTest — compare one frame against reference
+//  runTest — average TEST_FRAMES and compare against reference
 // ============================================================
 void runTest()
 {
@@ -401,38 +401,62 @@ void runTest()
   // Flush stale frames first so the test uses a fresh capture
   discardOldFrames();
 
-  camera_fb_t *fb = camera_capture();
-  if (!fb) {
+  int frames_used = 0;
+
+  for (int k = 0; k < TEST_FRAMES; k++) {
+    camera_fb_t *fb = camera_capture();
+    if (!fb) {
+      delay(BETWEEN_REF_FRAMES_DELAY_MS);
+      continue;
+    }
+
+    extractROI(fb, state.temp_roi);
+    smoothROI(state.temp_roi);
+    normalizeROI(state.temp_roi);
+
+    if (frames_used == 0) {
+      memcpy(state.test_roi, state.temp_roi, ROI_PIXELS);
+    } else {
+      for (int i = 0; i < ROI_PIXELS; i++) {
+        state.test_roi[i] =
+          (uint8_t)((state.test_roi[i] * frames_used + state.temp_roi[i]) / (frames_used + 1));
+      }
+    }
+
+    // Save the last valid frame as test JPEG for UI display
+    if (k == TEST_FRAMES - 1) {
+      if (state.test_jpg) {
+        free(state.test_jpg);
+        state.test_jpg = nullptr;
+        state.test_len = 0;
+      }
+
+      if (!frame2jpg(fb, 80, &state.test_jpg, &state.test_len)) {
+        Serial.println("[ALG] Failed to encode test JPEG");
+      } else {
+        Serial.printf("[ALG] Test JPEG ready: %u bytes\n", (unsigned)state.test_len);
+      }
+    }
+
+    frames_used++;
+    esp_camera_fb_return(fb);
+    delay(BETWEEN_REF_FRAMES_DELAY_MS);
+  }
+
+  if (frames_used == 0) {
     state.latest_result = "Capture failed";
     state.log_message   = "Camera error";
     state.busy = false;
     return;
   }
 
-  extractROI(fb, state.temp_roi);
-  smoothROI(state.temp_roi);
-  normalizeROI(state.temp_roi);
-
-  // Save test JPEG for UI
-  if (state.test_jpg) {
-    free(state.test_jpg);
-    state.test_jpg = nullptr;
-    state.test_len = 0;
-  }
-
-  if (!frame2jpg(fb, 80, &state.test_jpg, &state.test_len)) {
-    Serial.println("[ALG] Failed to encode test JPEG");
-  } else {
-    Serial.printf("[ALG] Test JPEG ready: %u bytes\n", (unsigned)state.test_len);
-  }
-
-  esp_camera_fb_return(fb);
+  normalizeROI(state.test_roi);
 
   const int adaptiveThreshold = computeAdaptiveThreshold();
-  const int diff = compareROI(state.reference_roi, state.temp_roi);
+  const int diff = compareROI(state.reference_roi, state.test_roi);
 
   state.last_diff = diff;
-  createDiffHighlightImage(state.reference_roi, state.temp_roi, PIXEL_DIFF_THRESHOLD);
+  createDiffHighlightImage(state.reference_roi, state.test_roi, PIXEL_DIFF_THRESHOLD);
 
   Serial.printf("[ALG] Diff count: %d (adaptive threshold: %d, noise baseline: %u)\n",
                 diff, adaptiveThreshold, g_reference_noise_pixels);
