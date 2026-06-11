@@ -7,8 +7,8 @@
 #pragma once
 
 // ----- WiFi -----
-#define WIFI_SSID     "Airtel_Kazim"
-#define WIFI_PASSWORD "Kazim@331973"
+#define WIFI_SSID     "kazimnetwork"
+#define WIFI_PASSWORD "12345678"
 
 // ----- Camera resolution -----
 // FRAMESIZE_QQVGA = 160x120 (fast, low memory)
@@ -33,6 +33,9 @@
 // ----- Defect upload backend -----
 // Example: "http://192.168.1.50:8080" for local testing,
 // or your public cloud URL later.
+// ----- Defect upload backend -----
+// Example: "g" for local testing,
+// or your public cloud URL later.
 #define DEVICE_ID         "esp32-cam-01"
-#define CLOUD_UPLOAD_URL  "http://192.168.1.10:8080"
+#define CLOUD_UPLOAD_URL  "http://10.23.8.50:8080"
 #define ENABLE_CLOUD_UPLOAD true
